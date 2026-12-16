@@ -1,0 +1,175 @@
+# ══════════════════════════════════════════════════════════════════
+#  HUMAN-SUBJECTS DATA — NEVER COMMIT
+# ══════════════════════════════════════════════════════════════════
+# Git history is permanent. Once these are committed and pushed, a
+# later `git rm` does NOT remove them — the objects stay in history and
+# in every clone. Removing them means rewriting history, and by then
+# the data may already be replicated. Treat everything in this block as
+# unrecoverable if committed even once.
+#
+# Committed instead: data/manifests_anonymised/ — pseudonymised copies
+# produced by anonymise_manifests.py, holding the quality metrics with
+# no names, no gaze coordinates and no user paths.
+
+# THE REIDENTIFICATION KEY. Pseudonyms plus this file is not
+# pseudonymisation. Keep it with the consent forms, off the repo.
+data/participant_key.json
+
+# Raw session recordings and the original, name-bearing manifests
+data/gazefollower_raw/
+data/archive/
+
+# Participant register and the aggregated workbook
+data/participants.xlsx
+data/gazefollower_data.xlsx
+data/*.xlsx
+
+# LLM audit trail — contains stimulus content and session context
+data/llm_logs/
+
+# Telemetry: useful, but records hostname, absolute paths and machine
+# details. Keep locally; the manifest carries the summary.
+data/telemetry/
+
+# The reference clip is a recording of a real face
+data/fake_face.mp4
+data/*.mp4
+
+# ══════════════════════════════════════════════════════════════════
+#  THIRD-PARTY MODEL WEIGHTS — NOT REDISTRIBUTABLE
+# ══════════════════════════════════════════════════════════════════
+# This repository is PUBLIC. GazeFollower's gaze model is licensed
+# CC BY-NC-SA by its authors and is restricted for this project, so it
+# is not ours to publish. Keep it locally; obtain it from upstream.
+# models/README.md records which build was used, since the sampling
+# rate — and therefore the fixation statistics — depend on it.
+models/*.mnn
+models/*.onnx
+models/*.pb
+models/*.tflite
+
+# ══════════════════════════════════════════════════════════════════
+#  SECRETS
+# ══════════════════════════════════════════════════════════════════
+.gemini_key
+.secret_key
+*.key
+.env
+
+# ══════════════════════════════════════════════════════════════════
+#  ENVIRONMENT — machine-specific, and venvs are not relocatable
+# ══════════════════════════════════════════════════════════════════
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+
+# ══════════════════════════════════════════════════════════════════
+#  GENERATED OUTPUT — reproducible, and noisy in diffs
+# ══════════════════════════════════════════════════════════════════
+data/server.log
+data/tracker_service.log
+# ad-hoc server-log backups (e.g. server_<name>_backup.log) can contain
+# real participant names typed at login, not the P01-style pseudonym —
+# never track these
+data/*backup*.log
+data/run_all_*.log
+data/run_all_*.md
+data/setup_check_*.log
+data/optimize_rate_*.json
+data/session_probe_*.json
+data/hz_experiment_*.json
+data/preview_load_*.json
+data/*_telemetry.json
+*.pre-backfill.json
+
+# ══════════════════════════════════════════════════════════════════
+#  OS / EDITOR
+# ══════════════════════════════════════════════════════════════════
+.DS_Store
+Thumbs.db
+~$*.xlsx
+.idea/
+.vscode/
+*.swp
+
+# ══════════════════════════════════════════════════════════════════
+#  KEPT DELIBERATELY (do not add to this ignore list)
+# ══════════════════════════════════════════════════════════════════
+#   models/README.md               which model build was used; the
+#                                  weights themselves are excluded
+#   data/manifests_anonymised/     pseudonymised session metadata
+#   templates/, static/            the experiment UI
+
+# autopush runtime artefacts
+data/autopush.log
+data/autopush.err
+
+# Human coding verdicts. Session IDs embed participant IDs, so these
+# are participant-linked. This repository is PUBLIC.
+data/coding/
+
+# The pseudonym map is the ONLY thing that can undo the anonymisation
+# in data/shared/, so it must never be published.
+data/share_pseudonyms.json
+
+# ...but data/shared/ IS published on purpose (share_results.py).
+!data/shared/
+
+# Evaluation sessions: raw participant data, same as gazefollower_raw.
+data/study/
+
+# Append-only per-login event log (every calibration, validation, rate
+# decision, stimulus event). Participant-linked.
+data/session_events/
+
+# Stimulus-order allocation log: participant IDs with their enrolment
+# number and order. Participant-linked.
+data/allocation_log.json
+
+# analysis_designA.py output (per-participant units, WRONG free text).
+data/analysis/
+
+# THE REPLAY PAYLOADS. These are not metadata — app.py writes the LLM
+# request "images included" so model_comparison.py can send a
+# byte-identical prompt to another model. That means base64 JPEG frames
+# of the classroom stimulus: real people, in a school, who did not
+# agree to appear on a public repository. Of everything in this tree
+# these are the files that must never be pushed.
+data/llm_replay/
+data/model_comparison/
+
+# Per-machine camera calibration. Not secret — WRONG to share. The
+# focal length is measured on one webcam, and every distance, and
+# therefore every degree of accuracy, is derived from it. Committing it
+# means a pull can silently replace the machine's own measurement with
+# another laptop's and rescale results with no visible change.
+data/camera_geometry.json
+
+# Inverse-check output: filenames embed the session label, which embeds
+# the participant. Same rule as data/coding/.
+data/inverse_check/
+
+# Rating sheets for the second coder. data/*.xlsx already catches the
+# workbooks, but the directory also collects filled-in returns in
+# whatever format a rater sends back, and every filename carries a
+# session label.
+data/agreement/
+
+# Retired sessions: real participant recordings, kept for the
+# audit trail. Same rule as data/study/.
+data/retired/
+
+# Transfer scratch and anything staged for manual deletion. This is not
+# session data and must never enter a commit — a set of transfer archives
+# was swept into one on 2026-08-17 and had to be amended out.
+_to_delete/
+_xfer/
+
+# Vendored wheels. Install from PyPI / upstream instead. The GazeFollower
+# wheel bundles the CC BY-NC-SA model weights (res/model_weights/base.mnn),
+# which are not ours to publish -- same rule as models/*.mnn above.
+*.whl
