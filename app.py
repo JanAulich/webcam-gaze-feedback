@@ -1263,6 +1263,7 @@ def api_coding_units():
             })
         n_claimed = sum(1 for u in units if u["model_claim"])
         return {"units": units, "stimulus": stimulus,
+                "fixed_rings": _fixed_ring_geometry(session, stimulus),
                 "unit_basis": "fixations sent to the model (joined by ID)",
                 "n_shown_to_model": len(units),
                 "n_frames_sent": len(units),
@@ -1301,6 +1302,7 @@ def api_coding_units():
     matched = sum(1 for u in units if u["model_claim"])
     n_shown = sum(1 for u in units if u.get("shown_to_model"))
     return {"units": units, "stimulus": stimulus,
+            "fixed_rings": _fixed_ring_geometry(session, stimulus),
             "n_shown_to_model": n_shown,
             "n_frames_sent": len(frame_times),
             "participant": participant, "session": session,
@@ -2049,7 +2051,55 @@ def _session_validation_error(session_id: str) -> "dict | None":
     return {
         "mean_err_px": float(chosen["mean_err_px"]),
         "mean_err_deg": chosen.get("mean_err_deg"),
+        # Same record on the iris-measured ruler (the inclusion basis);
+        # the coder's fixed 1/2 deg rings convert degrees with it.
+        "mean_err_deg_measured": chosen.get("mean_err_deg_measured"),
+        "phase": chosen.get("phase"),
     }
+
+
+def _fixed_ring_geometry(session: str, stimulus: str) -> dict:
+    """Scale for the coder's FIXED-tolerance rings (1 and 2 deg).
+
+    The marker the model saw has the radius of the session's measured
+    error, ``mean_err_px`` screen px, drawn at keyframe scale via the
+    on-screen video width. A fixed ring of d degrees is drawn on the
+    same scale: d * px_per_deg / video_w_screen, as a fraction of the
+    frame width. px_per_deg comes from the SAME validation record as
+    the marker (mean_err_px / mean_err_deg_measured), i.e. the
+    iris-measured viewing distance the inclusion rule uses; the
+    browser's 60 cm basis is the fallback and is reported as such.
+    """
+    out = {"ring_frac_per_deg": None, "px_per_deg_screen": None,
+           "ring_basis": None, "marker_err_deg": None,
+           "video_w_screen": None}
+    val = _session_validation_error(session)
+    if not val:
+        return out
+    deg = val.get("mean_err_deg_measured")
+    basis = "iris-measured distance"
+    if not deg:
+        deg = val.get("mean_err_deg")
+        basis = "browser 60 cm (no measured distance)"
+    if not deg:
+        return out
+    vw = None
+    try:
+        mp = find_manifest(session)
+        if mp:
+            with open(mp, encoding="utf-8") as fh:
+                man = json.load(fh)
+            e = next((s for s in man.get("stimuli") or []
+                      if s.get("stimulus") == stimulus), None)
+            vw = ((e or {}).get("video_rect") or {}).get("w")
+    except (OSError, ValueError):
+        vw = None
+    ppd = float(val["mean_err_px"]) / float(deg)
+    out.update(px_per_deg_screen=round(ppd, 2), ring_basis=basis,
+               marker_err_deg=round(float(deg), 3), video_w_screen=vw)
+    if vw:
+        out["ring_frac_per_deg"] = ppd / float(vw)
+    return out
 
 
 def _extract_structured(text: str) -> "list | dict | None":

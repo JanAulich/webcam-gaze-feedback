@@ -12,10 +12,30 @@
   the region at the reported gaze location, not "what the participant
   looked at" (that gap is the instrument's error, measured separately).
 
-  * RIGHT / WRONG / UNCLEAR. UNCLEAR = cannot tell which of two
-    candidate regions the marker sits on. It is a result, not a skip.
+  * RIGHT / WRONG / UNCLEAR (centre rule, designA-v2, 2026-11-25):
+    RIGHT   = what the model names covers the CENTRE of the marker,
+              whatever else lies inside the circle;
+    UNCLEAR = what it names lies inside the circle (partial overlap
+              counts) but does not cover the centre;
+    WRONG   = what it names lies entirely outside the circle, or is
+              not in the frame. UNCLEAR is a result, not a skip.
   * WRONG requires free text: what is actually under the marker. That
     is the failure analysis.
+  * CONFIDENT BUT AMBIGUOUS (flag, key F): beside any verdict, the model
+    names a single object without any qualification although another
+    candidate also lies inside the marker circle. Does not change the
+    verdict.
+  * FIXED TOLERANCES (1 and 2 deg): after an UNCLEAR or WRONG verdict
+    the coder marks which fixed ring the named object reaches (keys
+    4/5/6); the verdict at 1 and 2 deg follows from the same rule.
+    RIGHT is the same at every radius, so it needs no second answer.
+    Answers the session's own circle makes impossible are disabled; when
+    only one is possible it is filled in. The model is not re-run: it
+    only ever saw the error-based circle. Rings are hidden until the
+    main verdict is given, so they cannot steer it.
+  * Codes from designA-v1 (before 2026-11-25) are kept but shown as
+    needing a second look; a v2 code replaces them (the .history.jsonl
+    keeps every save).
   * BLIND-FIRST units (a fixed ~20 % chosen by the SERVER from a hash,
     not by the coder): the coder types what is under the marker BEFORE
     the model's claim is revealed. The difference between blind-first
@@ -28,9 +48,15 @@
   <div class="card">
     <h1 class="study-header__title">Fixation coding</h1>
     <p class="study-info__text" id="instructionText">
-      For each fixation: does the model's description name what is under
-      the marker in this frame? RIGHT, WRONG, or UNCLEAR (you cannot tell
-      which of two candidate regions the marker sits on).
+      For each fixation, judge what the model names against the marker.
+      RIGHT: it covers the centre of the marker, whatever else is inside
+      the circle. UNCLEAR: it lies inside the circle (partial overlap
+      counts) but does not cover the centre. WRONG: it lies entirely
+      outside the circle or is not in the frame. Flag CONFIDENT BUT
+      AMBIGUOUS when the model names a single object without any
+      qualification although another candidate also lies inside the
+      circle. After UNCLEAR or WRONG, mark which fixed ring (1° or 2°)
+      the named object reaches.
     </p>
 
     <div class="form-group">
@@ -60,6 +86,10 @@
       <div id="gazeDotC" style="position:absolute; width:8px; height:8px;
            background:#ff3b30; border-radius:50%; pointer-events:none;
            display:none"></div>
+      <div id="ring1" style="position:absolute; border:2px dashed #00e5ff;
+           border-radius:50%; pointer-events:none; display:none"></div>
+      <div id="ring2" style="position:absolute; border:2px dashed #ffd60a;
+           border-radius:50%; pointer-events:none; display:none"></div>
     </div>
 
     <p id="fixMeta" style="color:#595959; font-size:0.9em"></p>
@@ -79,11 +109,18 @@
       <span id="claimText" hidden></span>
     </div>
 
-    <p style="margin-bottom:6px"><strong>Does the model name what is under the marker?</strong></p>
+    <p style="margin-bottom:6px"><strong>Where does what the model names lie, relative to the marker?</strong></p>
     <button class="btn-primary" data-code="right">RIGHT (1)</button>
     <button class="btn-primary" data-code="wrong">WRONG (2)</button>
     <button class="btn-primary" data-code="unclear">UNCLEAR (3)</button>
     <button class="btn-link" id="backBtn">← Back (B)</button>
+
+    <p style="margin:10px 0 0">
+      <label><input type="checkbox" id="flagCA">
+        <strong>Confident but ambiguous</strong> (F): the model names a
+        single object without any qualification although another
+        candidate also lies inside the circle.</label>
+    </p>
 
     <div id="wrongBox" hidden style="margin-top:10px">
       <label class="form-label" for="wrongNote">WRONG — what is actually
@@ -92,9 +129,20 @@
       <button class="btn-primary" id="wrongSave">Save WRONG (Enter)</button>
     </div>
 
+    <div id="ringBox" hidden style="margin-top:10px; padding:12px;
+         background:#F2F2F2; border-left:4px solid #595959">
+      <p style="margin:0 0 6px"><strong>Fixed tolerances:</strong> which ring
+        does what the model names reach? (any part counts)
+        <span id="ringVerdict"></span></p>
+      <button class="btn-secondary" data-reach="1">Inside 1° ring — cyan (4)</button>
+      <button class="btn-secondary" data-reach="2">Inside 2° ring only — yellow (5)</button>
+      <button class="btn-secondary" data-reach="none">Outside both (6)</button>
+      <p id="ringNote" style="color:#595959; font-size:0.85em; margin:6px 0 0"></p>
+    </div>
+
     <p style="margin-top:14px; color:#595959; font-size:0.9em">
-      Keys: 1 right · 2 wrong · 3 unclear · B back · R reveal (blind-first
-      units). Saved after every verdict.
+      Keys: 1 right · 2 wrong · 3 unclear · F flag · 4/5/6 fixed ring ·
+      B back · R reveal (blind-first units). Saved after every verdict.
     </p>
     <p id="saveState" style="font-size:0.9em"></p>
   </div>
@@ -108,8 +156,16 @@
 <script>
 (function () {
   const $ = (id) => document.getElementById(id);
-  const PROTOCOL = 'designA-v1';
+  // designA-v2 (2026-11-25): centre rule, confident-but-ambiguous flag,
+  // fixed 1/2 deg rings. v1 codes are kept but marked for a second look.
+  const PROTOCOL = 'designA-v2';
   let units = [], idx = 0, meta = {}, codes = {}, revealed = false;
+  let rings = null;          // fixed_rings scale from /api/coding_units
+  let ringsShown = false;    // fixed rings are hidden until the main verdict
+  let pending = null;        // {verdict, note, opts} awaiting the ring answer
+
+  const isV2 = (c) => !!c && typeof c === 'object' && c.protocol === PROTOCOL;
+  const verdictOf = (c) => (c && c.verdict) || c;
 
   function showError(m) {
     const e = $('coderError'); e.textContent = m; e.hidden = false;
@@ -144,14 +200,24 @@
       showError(d.error || 'No fixations found in that recording.'); return;
     }
     units = d.units;
+    rings = d.fixed_rings || null;
     meta = { coder: coder, participant: rec.participant_id,
              stimulus: rec.stimulus_name, session: rec.session_id || '',
              accuracy_deg: d.accuracy_deg, n_claims: d.n_claims,
              unit_basis: d.unit_basis || 'legacy time-matched' };
-    if (d.match_warning) showError(d.match_warning);
+    const warn = [];
+    if (d.match_warning) warn.push(d.match_warning);
+    if (!rings || !rings.ring_frac_per_deg) {
+      warn.push('No scale for the fixed 1°/2° rings in this session; the '
+        + 'fixed-ring answer will be recorded as missing.');
+    }
+    if (warn.length) showError(warn.join(' '));
     if (!d.n_claims) return;
     $('claimSource').textContent = d.n_claims + ' claims from the '
-      + (d.claims_source || '?') + ' · units: ' + meta.unit_basis;
+      + (d.claims_source || '?') + ' · units: ' + meta.unit_basis
+      + (rings && rings.px_per_deg_screen
+        ? ' · 1° = ' + rings.px_per_deg_screen + ' screen px ('
+          + rings.ring_basis + ')' : '');
 
     const prev = await (await fetch('/api/coding_load?' + new URLSearchParams({
       coder: coder, session: meta.session, stimulus: meta.stimulus }))).json();
@@ -159,7 +225,8 @@
 
     $('frameVideo').src = '/stimulus/' + encodeURIComponent(meta.stimulus);
     $('codingCard').hidden = false;
-    idx = units.findIndex(u => codes[u.unit_id] === undefined);
+    $('summaryCard').hidden = true;
+    idx = units.findIndex(u => !isV2(codes[u.unit_id]));
     if (idx < 0) idx = 0;
     render();
   });
@@ -170,14 +237,24 @@
     $('claimHidden').hidden = v;
   }
 
+  function nV2() { return units.filter(u => isV2(codes[u.unit_id])).length; }
+
   function render() {
     if (idx >= units.length) { finish(); return; }
     const u = units[idx];
     const prev = codes[u.unit_id];
+    pending = null;
+    $('ringBox').hidden = true;
+    showRings(false);
+    const nOld = units.filter(x => codes[x.unit_id] !== undefined
+                                   && !isV2(codes[x.unit_id])).length;
     $('progressLine').textContent =
       'Fixation ' + (idx + 1) + ' of ' + units.length
-      + '  ·  ' + Object.keys(codes).length + ' coded'
-      + (prev ? '  ·  previously: ' + (prev.verdict || prev) : '')
+      + '  ·  ' + nV2() + ' coded'
+      + (nOld ? '  ·  ' + nOld + ' old (v1) codes to judge again' : '')
+      + (prev ? (isV2(prev) ? '  ·  previously: ' + verdictOf(prev)
+                            : '  ·  old v1 code: ' + verdictOf(prev)
+                              + ' — judge again') : '')
       + (u.blind_first ? '  ·  BLIND-FIRST unit' : '');
 
     const v = $('frameVideo');
@@ -201,8 +278,23 @@
     $('wrongBox').hidden = true;
     $('wrongNote').value = '';
     $('blindNaming').value = '';
+    $('flagCA').checked = isV2(prev) ? !!prev.confident_ambiguous : false;
     $('blindBox').hidden = !u.blind_first;
     setClaimVisible(!u.blind_first);
+  }
+
+  function ringPx(deg) {
+    const v = $('frameVideo');
+    return rings && rings.ring_frac_per_deg
+      ? deg * rings.ring_frac_per_deg * v.clientWidth : null;
+  }
+
+  function putRing(el, x, y, r) {
+    el.style.display = 'block';
+    el.style.width = (2 * r) + 'px';
+    el.style.height = (2 * r) + 'px';
+    el.style.left = (x - r) + 'px';
+    el.style.top = (y - r) + 'px';
   }
 
   function placeMarker() {
@@ -217,13 +309,46 @@
     let r = null;
     if (u.marker_radius_frac) r = u.marker_radius_frac * v.clientWidth;
     else if (meta.accuracy_deg) r = (meta.accuracy_deg * 58.2) * (v.clientWidth / 1680);
-    if (r) {
-      $('gazeRing').style.display = 'block';
-      $('gazeRing').style.width = (2 * r) + 'px';
-      $('gazeRing').style.height = (2 * r) + 'px';
-      $('gazeRing').style.left = (x - r) + 'px';
-      $('gazeRing').style.top = (y - r) + 'px';
+    if (r) putRing($('gazeRing'), x, y, r);
+    ['ring1', 'ring2'].forEach((id, i) => {
+      const rr = ringPx(i + 1);
+      if (ringsShown && rr) putRing($(id), x, y, rr);
+      else $(id).style.display = 'none';
+    });
+  }
+
+  function showRings(on) { ringsShown = on; placeMarker(); }
+
+  // The session's own circle in degrees, from the ring actually drawn
+  // for this unit when available.
+  function sessionCircleDeg(u) {
+    if (rings && rings.ring_frac_per_deg && u.marker_radius_frac)
+      return u.marker_radius_frac / rings.ring_frac_per_deg;
+    return rings ? rings.marker_err_deg : null;
+  }
+
+  // Which fixed-ring answers are geometrically possible, given the
+  // verdict against the session circle of radius rs degrees.
+  function possibleReach(verdict, u) {
+    const rs = sessionCircleDeg(u);
+    if (rs == null) return ['1', '2', 'none'];
+    if (verdict === 'unclear') {          // reaches the session circle
+      if (rs <= 1) return ['1'];
+      if (rs <= 2) return ['1', '2'];
+    } else if (verdict === 'wrong') {     // entirely outside it
+      if (rs >= 2) return ['none'];
+      if (rs >= 1) return ['2', 'none'];
     }
+    return ['1', '2', 'none'];
+  }
+
+  // Same rule at a fixed radius: RIGHT does not depend on the radius.
+  function fixedVerdicts(verdict, reachVal) {
+    if (verdict === 'right') return { '1deg': 'right', '2deg': 'right' };
+    if (reachVal === '1') return { '1deg': 'unclear', '2deg': 'unclear' };
+    if (reachVal === '2') return { '1deg': 'wrong', '2deg': 'unclear' };
+    if (reachVal === 'none') return { '1deg': 'wrong', '2deg': 'wrong' };
+    return null;
   }
 
   function reveal() {
@@ -237,7 +362,7 @@
     setClaimVisible(true);
   }
 
-  async function code(verdict, note) {
+  function code(verdict, note) {
     if (idx >= units.length) return;
     const u = units[idx];
     if (u.blind_first && !revealed) {
@@ -246,10 +371,51 @@
       return;
     }
     if (verdict === 'wrong' && !note) {
+      pending = null; $('ringBox').hidden = true; showRings(false);
       $('wrongBox').hidden = false;
       $('wrongNote').focus();
       return;
     }
+    $('wrongBox').hidden = true;
+    const judgeable = u.shown_to_model !== false && !!u.model_claim;
+    if (verdict === 'right' || !judgeable) {
+      commit(verdict, note, null, judgeable ? 'not needed (right)' : 'no claim');
+      return;
+    }
+    if (!rings || !rings.ring_frac_per_deg) {
+      commit(verdict, note, null, 'no ring scale');
+      return;
+    }
+    const opts = possibleReach(verdict, u);
+    if (opts.length === 1) {
+      commit(verdict, note, opts[0], 'implied by session circle');
+      return;
+    }
+    pending = { verdict: verdict, note: note, opts: opts };
+    document.querySelectorAll('[data-reach]').forEach(b => {
+      b.disabled = !opts.includes(b.dataset.reach);
+    });
+    const rs = sessionCircleDeg(u);
+    $('ringVerdict').textContent = '— main verdict: ' + verdict.toUpperCase();
+    $('ringNote').textContent = 'Model circle (red) ≈ '
+      + (rs != null ? rs.toFixed(2) + '°' : '?')
+      + '. Disabled answers are impossible for a ' + verdict.toUpperCase()
+      + ' verdict at that radius.';
+    $('ringBox').hidden = false;
+    showRings(true);
+    if (document.activeElement && document.activeElement.blur)
+      document.activeElement.blur();
+  }
+
+  function reach(r) {
+    if (!pending || !pending.opts.includes(r)) return;
+    commit(pending.verdict, pending.note, r, 'coder');
+  }
+
+  async function commit(verdict, note, reachVal, reachSource) {
+    const u = units[idx];
+    const judgeable = u.shown_to_model !== false && !!u.model_claim;
+    const rs = sessionCircleDeg(u);
     codes[u.unit_id] = {
       verdict: verdict,
       wrong_note: verdict === 'wrong' ? note : null,
@@ -260,9 +426,18 @@
       fixation_id: u.fixation_id || null,
       index: u.index, t_start: u.t_start, t_end: u.t_end,
       x: u.x, y: u.y,
+      protocol: PROTOCOL,
+      confident_ambiguous: $('flagCA').checked,
+      fixed_ring_reach: reachVal,
+      fixed_ring_reach_source: reachSource,
+      verdict_fixed: judgeable ? fixedVerdicts(verdict, reachVal) : null,
+      session_circle_deg: rs == null ? null : Math.round(rs * 1000) / 1000,
+      ring_basis: rings ? rings.ring_basis : null,
+      px_per_deg_screen: rings ? rings.px_per_deg_screen : null,
       coded_at_utc: new Date().toISOString(),
     };
     const unitId = u.unit_id;
+    pending = null;
     idx += 1;
     render();
     await save(unitId);
@@ -284,18 +459,32 @@
   }
 
   function finish() {
-    const vals = Object.values(codes).map(c => (c && c.verdict) || c);
-    const n = (v) => vals.filter(x => x === v || (v === 'right' && x === 'correct')).length;
-    const scored = n('right') + n('wrong');
+    const all = units.map(u => codes[u.unit_id]).filter(c => c !== undefined);
+    const v2 = all.filter(isV2);
+    const nOld = all.length - v2.length;
+    const n = (arr, v) => arr.filter(x => x === v).length;
+    const rate = (arr) => {
+      const s = n(arr, 'right') + n(arr, 'wrong');
+      return 'RIGHT ' + n(arr, 'right') + ' · WRONG ' + n(arr, 'wrong')
+        + ' · UNCLEAR ' + n(arr, 'unclear')
+        + (s ? ' · RIGHT among RIGHT+WRONG '
+          + (100 * n(arr, 'right') / s).toFixed(1) + ' % of ' + s : '');
+    };
+    const fx = (k) => v2.map(c => c.verdict_fixed && c.verdict_fixed[k])
+      .filter(Boolean);
     $('codingCard').hidden = true;
     $('summaryCard').hidden = false;
     $('summaryBody').innerHTML =
-      '<p><strong>' + vals.length + '</strong> fixations coded.</p>'
-      + '<p>RIGHT ' + n('right') + ' · WRONG ' + n('wrong')
-      + ' · UNCLEAR ' + n('unclear') + '</p>'
-      + (scored ? '<p>RIGHT among judgeable units: <strong>'
-        + (100 * n('right') / scored).toFixed(1) + ' %</strong> of '
-        + scored + '. UNCLEAR is reported separately.</p>' : '')
+      '<p><strong>' + v2.length + '</strong> fixations coded under '
+      + PROTOCOL + (nOld ? '; <strong>' + nOld + '</strong> old v1 codes '
+        + 'still to judge again' : '') + '.</p>'
+      + '<p>Error-based circle: ' + rate(v2.map(verdictOf)) + '</p>'
+      + '<p style="color:#595959">UNCLEAR is reported separately, not '
+      + 'counted as WRONG, in the main figure.</p>'
+      + '<p>Fixed 1°: ' + rate(fx('1deg')) + '</p>'
+      + '<p>Fixed 2°: ' + rate(fx('2deg')) + '</p>'
+      + '<p>Confident but ambiguous: '
+      + v2.filter(c => c.confident_ambiguous).length + '</p>'
       + '<p style="color:#595959">Study-level figures with participant-'
       + 'level intervals: <code>python analysis_designA.py</code>.</p>';
   }
@@ -311,15 +500,22 @@
       reveal(); return;
     }
     if (typing()) return;
-    if (e.key === '1') code('right');
-    else if (e.key === '2') code('wrong');
-    else if (e.key === '3') code('unclear');
-    else if (e.key.toLowerCase() === 'b') { idx = Math.max(0, idx - 1); render(); }
-    else if (e.key.toLowerCase() === 'r') reveal();
+    const k = e.key.toLowerCase();
+    if (k === '1') code('right');
+    else if (k === '2') code('wrong');
+    else if (k === '3') code('unclear');
+    else if (k === '4') reach('1');
+    else if (k === '5') reach('2');
+    else if (k === '6') reach('none');
+    else if (k === 'f') $('flagCA').checked = !$('flagCA').checked;
+    else if (k === 'b') { idx = Math.max(0, idx - (pending ? 0 : 1)); render(); }
+    else if (k === 'r') reveal();
   });
 
   document.querySelectorAll('[data-code]').forEach(b =>
     b.addEventListener('click', () => code(b.dataset.code)));
+  document.querySelectorAll('[data-reach]').forEach(b =>
+    b.addEventListener('click', () => reach(b.dataset.reach)));
   $('revealBtn').addEventListener('click', reveal);
   $('wrongSave').addEventListener('click', () => {
     const note = $('wrongNote').value.trim();
@@ -327,8 +523,9 @@
     code('wrong', note);
   });
   $('backBtn').addEventListener('click', () => {
-    idx = Math.max(0, idx - 1); render();
+    idx = Math.max(0, idx - (pending ? 0 : 1)); render();
   });
+  window.addEventListener('resize', placeMarker);
 })();
 </script>
 {% endblock %}

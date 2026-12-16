@@ -5977,6 +5977,58 @@ try:
               str(_ci))
         check("...blind-first units are identified",
               sum(1 for x in _u if x["blind_first"]) == 2)
+        # designA-v2 (2026-11-25): UNCLEAR counted as WRONG beside every
+        # figure, fixed 1/2 deg circles, the confident-but-ambiguous flag,
+        # v1 codes kept apart, all-sessions sensitivity analysis.
+        check("...codes without a protocol are read as designA-v1",
+              all(x["protocol"] == "designA-v1" for x in _u)
+              and _ad.PROTOCOL == "designA-v2")
+        check("...UNCLEAR counted as WRONG: RIGHT/(RIGHT+WRONG+UNCLEAR)",
+              abs(_po["pct_right_uw"] - 100 * 14 / 20) < 1e-9)
+        _ua, _exa = _ad.collect(None, False, all_sessions=True)
+        check("...--all-sessions keeps the session failing the rule, "
+              "marked as kept",
+              any(x["pid"] == "P03" and not x["included"] for x in _ua)
+              and any("KEPT" in e[2] for e in _exa)
+              and len(_ua) == len(_u) + 10)
+        _v2 = []
+        for _p, _rows in {"A": [("correct", None, False),
+                                ("unclear", "1", True),
+                                ("wrong", "2", False),
+                                ("wrong", "none", False)],
+                          "B": [("correct", None, True),
+                                ("unclear", "2", False),
+                                ("unclear", "1", False)]}.items():
+            for _i, (_v, _r, _f) in enumerate(_rows):
+                _fx = {"correct": ("correct", "correct"),
+                       "1": ("unclear", "unclear"),
+                       "2": ("wrong", "unclear"),
+                       "none": ("wrong", "wrong")}[_r or "correct"]
+                _v2.append({"pid": _p, "stimulus": "c.mp4", "v": _v,
+                            "v_1deg": _fx[0], "v_2deg": _fx[1],
+                            "flag": _f, "blind_first": _i == 0,
+                            "protocol": "designA-v2"})
+        _an = _ad.analyse(_v2, n_boot=200)
+        _f1d, _f2d = (_an["fixed_tolerance"]["1deg"],
+                      _an["fixed_tolerance"]["2deg"])
+        check("...fixed 1/2 deg verdicts are pooled like the main one",
+              (_f1d["right"], _f1d["wrong"], _f1d["unclear"]) == (2, 3, 2)
+              and (_f2d["right"], _f2d["wrong"], _f2d["unclear"]) == (2, 1, 4))
+        check("...RIGHT share (UNCLEAR as WRONG) is the same at every radius",
+              abs(_an["overall"]["pct_right_uw"] - _f1d["pct_right_uw"])
+              < 1e-9
+              and abs(_f1d["pct_right_uw"] - _f2d["pct_right_uw"]) < 1e-9)
+        check("...every figure carries both versions with intervals",
+              all(k in _an["overall"] for k in
+                  ("ci95_pct_right", "ci95_pct_right_uw",
+                   "ci95_pct_unclear"))
+              and "inflation_pct_points_uw" in _an["blind_first"]
+              and "pct_right_uw" in _an["per_clip"]["c.mp4"])
+        _fl = _an["confident_ambiguous"]
+        check("...confident-but-ambiguous flag rate and split by verdict",
+              _fl["flagged"] == 2 and _fl["n"] == 7
+              and _fl["flagged_by_verdict"] == {"correct": 1, "wrong": 0,
+                                                "unclear": 1})
         check("the inclusion rule is ONE function with a fixed date",
               callable(_ms25.inclusion)
               and _ms25.INCLUSION.get("fixed_on") == "2026-10-02")
